@@ -2,6 +2,7 @@ package com.hermes.studio
 
 import android.app.Application
 import com.hermes.studio.update.AppUpdateManager
+import kotlinx.coroutines.launch
 
 class HermesStudioApp : Application(), AppUpdateManager.UpdateManagerProvider {
     lateinit var updateManager: AppUpdateManager
@@ -10,7 +11,10 @@ class HermesStudioApp : Application(), AppUpdateManager.UpdateManagerProvider {
     override fun onCreate() {
         super.onCreate()
         updateManager = AppUpdateManager(applicationContext)
-        updateManager.ensureBackgroundChecksConfigured()
+        // Fuori dal main thread: WorkManager non deve ritardare il primo frame.
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            updateManager.ensureBackgroundChecksConfigured()
+        }
     }
 
     override fun appUpdateManager(): AppUpdateManager = updateManager

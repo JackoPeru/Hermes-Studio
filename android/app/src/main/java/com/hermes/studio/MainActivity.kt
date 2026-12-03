@@ -3,6 +3,7 @@ package com.hermes.studio
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -45,7 +46,7 @@ class MainActivity : ComponentActivity() {
                     // Test autenticato reale: capabilities, non health (no-auth darebbe falso online).
                     try { repo.api().capabilities(); online = true } catch (_: Exception) { online = false }
                     launch(Dispatchers.IO) { runCatching { updater.checkForUpdates() } }
-                    updater.ensureBackgroundChecksConfigured()
+                    launch(Dispatchers.IO) { runCatching { updater.ensureBackgroundChecksConfigured() } }
                 }
                 // Rientro in app: il badge "Server connesso" non deve restare verde a caso.
                 val lc = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -71,16 +72,18 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         HermesTopBar(online, label) {
-                            scope.launch {
-                                try { repo.api().capabilities(); online = true } catch (_: Exception) { online = false }
-                                goTop("settings")
+                            // Naviga SUBITO: offline il test di rete non deve
+                            // trattenere l'apertura delle Impostazioni.
+                            goTop("settings")
+                            scope.launch(Dispatchers.IO) {
+                                online = try { repo.api().capabilities(); true } catch (_: Exception) { false }
                             }
                         }
                     },
                     bottomBar = {
                         val back by nav.currentBackStackEntryAsState()
                         val r = back?.destination?.route?.substringBefore("?")
-                        NavigationBar(containerColor = Card) {
+                        NavigationBar(containerColor = Card, modifier = Modifier.imePadding()) {
                             NavigationBarItem(
                                 selected = r == "home", onClick = { goTop("home") },
                                 icon = { Icon(Icons.Filled.Home, null) }, label = { Text("Home") },

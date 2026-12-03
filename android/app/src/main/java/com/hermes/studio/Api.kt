@@ -119,9 +119,11 @@ class StudioRepo(private val ctx: Context) {
 
     private fun buildClient(tok: String): OkHttpClient =
         OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
+            // Offline/DNS rotto: fallisci subito, non raddoppiare i tentativi.
+            .retryOnConnectionFailure(false)
             .addInterceptor(Interceptor { c ->
                 val r = c.request().newBuilder()
                 if (tok.isNotBlank()) r.addHeader("Authorization", "Bearer $tok")
