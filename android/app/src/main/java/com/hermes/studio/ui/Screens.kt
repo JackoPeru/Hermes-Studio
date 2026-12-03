@@ -474,6 +474,9 @@ fun HomeScreen(repo: StudioRepo, onNav: (String) -> Unit) {
         }
         if (err != null) item {
             Text("Offline: $err — i job restano sul server e si recuperano al ritorno.", color = Warn, fontSize = 13.sp)
+            TextButton(onClick = { onNav("settings") }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                Text("Apri Impostazioni (raggiungibili anche offline)", color = AccentV, fontSize = 13.sp)
+            }
         }
         item {
             SectionHeader(Icons.Filled.History, "Progetti recenti", "Vedi tutto", onAction = { onNav("library") })
