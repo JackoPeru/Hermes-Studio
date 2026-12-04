@@ -1,6 +1,8 @@
 package com.hermes.studio
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -95,6 +97,7 @@ class StudioRepo(private val ctx: Context) {
     private var loaderToken = "__unset__"
     private var cachedClient: OkHttpClient? = null
     private var clientKey = ""
+    @Volatile private var offlineUntil = 0L
 
     suspend fun baseUrl(): String =
         ctx.store.data.map { it[KEY_BASE] ?: "http://hermes.tail85940c.ts.net:8650/" }.first().let {
@@ -117,6 +120,13 @@ class StudioRepo(private val ctx: Context) {
         memJobs = null; memAssets = null; memCaps = null
     }
 
+    private fun hasNetwork(): Boolean {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
     private fun buildClient(tok: String): OkHttpClient =
         OkHttpClient.Builder()
             .connectTimeout(5, TimeUnit.SECONDS)
@@ -125,9 +135,20 @@ class StudioRepo(private val ctx: Context) {
             // Offline/DNS rotto: fallisci subito, non raddoppiare i tentativi.
             .retryOnConnectionFailure(false)
             .addInterceptor(Interceptor { c ->
+                // Senza rete, o subito dopo un errore di trasporto, non tentare
+                // nemmeno DNS/connect: offline il tap non deve aspettare.
+                if (!hasNetwork() || System.currentTimeMillis() < offlineUntil) {
+                    throw java.io.IOException("offline")
+                }
                 val r = c.request().newBuilder()
                 if (tok.isNotBlank()) r.addHeader("Authorization", "Bearer $tok")
-                c.proceed(r.build())
+                try {
+                    c.proceed(r.build()).also { offlineUntil = 0L }
+                } catch (e: java.io.IOException) {
+                    // Cooldown breve: evita una raffica di DNS timeout di 5s.
+                    offlineUntil = System.currentTimeMillis() + 7000L
+                    throw e
+                }
             }).build()
 
     suspend fun api(): StudioApi {
