@@ -5,7 +5,7 @@
   "apkUrl": "https://github.com/JackoPeru/Hermes-Studio/releases/download/studio-37/HermesStudio-37.apk",
   "assetSize": 22568572,
   "sha256": "162da703b76cb98ea522d12b5b034dffbb0e828457655493627487da02c493b4",
-  "signature": "",
+  "signature": "MEYCIQDrWNveCiz1K9Ke0nDVMpo0KS8ISvo6T1/VHgWzR+B24gIhAO/gra2aCEN84VJeiqkBYH8oJaPiWmdy2xurN7NRkK+1",
   "publishedAt": "2026-12-04T00:02:41Z",
   "notes": ["Home offline: scorciatoia Impostazioni", "Offline: navigazione immediata (niente rete prima di Impostazioni), bottom bar sopra tastiera, timeout rapidi"]
 }
