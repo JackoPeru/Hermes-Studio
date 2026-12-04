@@ -5,7 +5,7 @@
   "apkUrl": "https://github.com/JackoPeru/Hermes-Studio/releases/download/studio-38/HermesStudio-38.apk",
   "assetSize": 22568576,
   "sha256": "38f50743b435730d9f604f59c82280b6badff6753ccb981fff7fe72f577dd6d0",
-  "signature": "",
+  "signature": "MEUCIQC2Ef8X9KqV8r0WXJUolj2NoeRKV8cppSdwshEdZxWMoQIgWRy3jSrrGtPKBXi1Kbprtv63YO5LmjKKaMiyLTA+tCY=",
   "publishedAt": "2026-12-04T00:22:35Z",
   "notes": ["Offline: fail-fast senza DNS e cooldown trasporto"]
 }
