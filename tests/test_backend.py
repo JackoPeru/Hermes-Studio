@@ -646,6 +646,13 @@ def test_library_browse_import_and_jail(client, tmp_path, monkeypatch):
     again = client.post("/api/v1/library/import", json={"path": "denudate/claudia/a.png"})
     assert again.json()["id"] == aid  # dedupe per contenuto
     assert client.get("/api/v1/library/file?path=../../etc/passwd").status_code == 400
+    # Video: il browser media deve elencarli e servirli col MIME giusto.
+    (lib / "media").mkdir()
+    (lib / "media" / "clip.mp4").write_bytes(b"\x00" * 64)
+    mv = client.get("/api/v1/library", params={"path": "media"}).json()
+    assert mv["files"] and mv["files"][0]["kind"] == "video"
+    rv = client.get("/api/v1/library/file", params={"path": "media/clip.mp4"})
+    assert rv.status_code == 200 and rv.headers["content-type"].startswith("video/")
 
 def test_video_modes_validation(client):
     aid = _seed_asset(client)

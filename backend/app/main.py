@@ -1375,11 +1375,19 @@ async def thumb_asset(aid: str, _: None = Depends(require_auth)):
     return FileResponse(str(t), media_type="image/jpeg")
 
 
-# ---------- Libreria immagini condivisa con Hermes Hub ----------
-# Stessa cartella (/v1/image/library di Hub): ~/.hermes/hub_uploads, con
-# sottocartelle. Jail rigido: nessun path assoluto, nessun .., nessun symlink.
+# ---------- Libreria media condivisa con Hermes Hub ----------
+# Stessa cartella (/browse di Hub): ~/.hermes/hub_uploads, con sottocartelle.
+# Foto e video. Jail rigido: nessun path assoluto, nessun .., nessun symlink.
 
 _LIB_IMG_EXT = {".png", ".jpg", ".jpeg", ".webp"}
+_LIB_VIDEO_EXT = {".mp4", ".webm", ".mov", ".mkv", ".m4v", ".avi"}
+_LIB_MEDIA_EXT = _LIB_IMG_EXT | _LIB_VIDEO_EXT
+_LIB_MIME = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+    ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
+    ".mkv": "video/x-matroska", ".m4v": "video/x-m4v", ".avi": "video/x-msvideo",
+}
+_LIB_VIDEO_MAX_MB = 500
 
 
 def _library_clean(rel: str) -> str:
@@ -1416,10 +1424,11 @@ async def library_browse(path: str = "", _: None = Depends(require_auth)):
             try:
                 if e.is_dir():
                     dirs.append(LibraryEntry(name=e.name, kind="dir", path=child))
-                elif e.is_file() and e.suffix.lower() in _LIB_IMG_EXT:
+                elif e.is_file() and e.suffix.lower() in _LIB_MEDIA_EXT:
                     st = e.stat()
+                    kind = "video" if e.suffix.lower() in _LIB_VIDEO_EXT else "image"
                     files.append(LibraryEntry(
-                        name=e.name, kind="image", path=child,
+                        name=e.name, kind=kind, path=child,
                         size_bytes=st.st_size, modified_at=st.st_mtime))
             except OSError:
                 continue
@@ -1435,19 +1444,22 @@ async def library_browse(path: str = "", _: None = Depends(require_auth)):
 @app.get("/api/v1/library/file")
 async def library_file(path: str = Query(...), _: None = Depends(require_auth)):
     f = _library_path(path)
-    if not f.is_file() or f.is_symlink() or f.suffix.lower() not in _LIB_IMG_EXT:
-        raise HTTPException(404, "immagine non trovata")
-    media = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+    if not f.is_file() or f.is_symlink() or f.suffix.lower() not in _LIB_MEDIA_EXT:
+        raise HTTPException(404, "file non trovato")
+    media = _LIB_MIME.get(f.suffix.lower()) or mimetypes.guess_type(f.name)[0] or "application/octet-stream"
     return FileResponse(str(f), media_type=media)
 
 
 @app.post("/api/v1/library/import", response_model=AssetOut)
 async def library_import(body: LibraryImport, _: None = Depends(require_auth)):
     src = _library_path(body.path)
-    if not src.is_file() or src.is_symlink() or src.suffix.lower() not in _LIB_IMG_EXT:
-        raise HTTPException(404, "immagine non trovata")
-    if src.stat().st_size > MAX_UPLOAD_MB * 1024 * 1024:
-        raise HTTPException(413, f"file oltre {MAX_UPLOAD_MB} MB")
+    ext = src.suffix.lower()
+    if not src.is_file() or src.is_symlink() or ext not in _LIB_MEDIA_EXT:
+        raise HTTPException(404, "file non trovato")
+    is_video = ext in _LIB_VIDEO_EXT
+    limit_mb = _LIB_VIDEO_MAX_MB if is_video else MAX_UPLOAD_MB
+    if src.stat().st_size > limit_mb * 1024 * 1024:
+        raise HTTPException(413, f"file oltre {limit_mb} MB")
 
     def _digest() -> str:
         h = hashlib.sha256()
@@ -1457,7 +1469,7 @@ async def library_import(body: LibraryImport, _: None = Depends(require_auth)):
         return h.hexdigest()
 
     digest = await asyncio.to_thread(_digest)
-    rel = f"lib_{digest[:20]}{src.suffix.lower()}"
+    rel = f"lib_{digest[:20]}{ext}"
     cx = db.connect()
     try:
         ex = cx.execute("SELECT * FROM assets WHERE rel_path=?", (rel,)).fetchone()
@@ -1471,16 +1483,22 @@ async def library_import(body: LibraryImport, _: None = Depends(require_auth)):
         await asyncio.to_thread(_sh.copyfile, src, dest)
         aid = db.new_id("ast")
         w = h = None
-        try:
-            from PIL import Image as _I
-            with _I.open(dest) as im:
-                w, h = im.size
-        except Exception:
-            pass
+        duration = None
+        if is_video:
+            meta = await asyncio.to_thread(probe_video, dest)
+            w, h, duration = meta.get("width"), meta.get("height"), meta.get("duration")
+        else:
+            try:
+                from PIL import Image as _I
+                with _I.open(dest) as im:
+                    w, h = im.size
+            except Exception:
+                pass
         try:
             cx.execute(
-                "INSERT INTO assets(id,kind,rel_path,job_id,width,height,created_at) VALUES(?,?,?,?,?,?,?)",
-                (aid, "image", rel, None, w, h, db.now()),
+                "INSERT INTO assets(id,kind,rel_path,job_id,width,height,duration,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (aid, "video" if is_video else "image", rel, None, w, h, duration, db.now()),
             )
             cx.commit()
             row = cx.execute("SELECT * FROM assets WHERE id=?", (aid,)).fetchone()
@@ -1493,7 +1511,10 @@ async def library_import(body: LibraryImport, _: None = Depends(require_auth)):
             aid = row["id"]
     finally:
         cx.close()
-    await asyncio.to_thread(make_thumb, dest, aid)
+    if is_video:
+        await asyncio.to_thread(video_thumb, dest, aid)
+    else:
+        await asyncio.to_thread(make_thumb, dest, aid)
     return _asset_row_to_out(row)
 
 

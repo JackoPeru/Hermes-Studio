@@ -1112,7 +1112,9 @@ fun ReferencePickerSheet(
     loader: coil.ImageLoader?,
     selectedIds: Set<String>,
     maxRefs: Int,
+    mediaMode: String = "image", // image | video | all
     onToggle: (Asset, String?) -> Unit,
+    onPickVideo: ((Asset, String?) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -1121,15 +1123,25 @@ fun ReferencePickerSheet(
     var studioUrls by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
     var base by remember { mutableStateOf("") }
     var path by remember { mutableStateOf("") }
+    var homePath by remember { mutableStateOf("denudate") }
     var browse by remember { mutableStateOf<LibraryOut?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     var imported by remember { mutableStateOf<Map<String, Asset>>(emptyMap()) }
 
+    fun pickAsset(a: Asset, url: String?) {
+        if (a.kind == "video") onPickVideo?.invoke(a, url) else onToggle(a, url)
+    }
+
     LaunchedEffect(Unit) {
         base = repo.baseUrl()
         try {
-            val all = repo.api().assets("image")
+            val kind = when (mediaMode) {
+                "video" -> "video"
+                "all" -> null
+                else -> "image"
+            }
+            val all = repo.api().assets(kind)
             studio = all
             studioUrls = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 all.associate { a -> a.id to (repo.assetUrl(a, true) ?: repo.assetUrl(a, false)) }
@@ -1145,10 +1157,24 @@ fun ReferencePickerSheet(
             err = "Server: ${e.message}"
         }
     }
-    LaunchedEffect(tab) { if (tab == 1) load(path) }
+    LaunchedEffect(tab) {
+        if (tab == 1 && browse == null) {
+            // Stessa radice iniziale di Hub: denudate; se assente, root.
+            load(homePath)
+            if (browse == null) {
+                homePath = ""
+                load("")
+            }
+        }
+    }
     val crumbs = remember(path) {
         val segs = path.split("/").filter { it.isNotBlank() }
         segs.mapIndexed { i, s -> s to segs.take(i + 1).joinToString("/") }
+    }
+    val title = when (mediaMode) {
+        "video" -> "Video di riferimento"
+        "all" -> "Media di riferimento"
+        else -> "Immagini di riferimento"
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Bg) {
@@ -1156,7 +1182,12 @@ fun ReferencePickerSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.PhotoLibrary, null, tint = AccentV, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Immagini di riferimento", fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                Text(title, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                if (tab == 1) {
+                    IconButton(onClick = { scope.launch { load(path) } }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Filled.Refresh, "Aggiorna", tint = AccentV, modifier = Modifier.size(18.dp))
+                    }
+                }
                 Text(
                     "${selectedIds.size}/$maxRefs",
                     color = if (selectedIds.isEmpty()) Muted else AccentV,
@@ -1178,7 +1209,7 @@ fun ReferencePickerSheet(
 
             if (tab == 0) {
                 if (studio.isEmpty()) {
-                    Text("Nessuna immagine nello Studio.", color = Muted, fontSize = 13.sp)
+                    Text("Nessun ${if (mediaMode == "video") "video" else "media"} nello Studio.", color = Muted, fontSize = 13.sp)
                     Spacer(Modifier.height(12.dp))
                 } else {
                     LazyVerticalGrid(
@@ -1189,11 +1220,12 @@ fun ReferencePickerSheet(
                     ) {
                         items(studio, key = { it.id }) { a ->
                             val sel = selectedIds.contains(a.id)
+                            val isVideo = a.kind == "video"
                             val req = rememberImgReq(studioUrls[a.id], loader)
                             Surface(
                                 shape = RoundedCornerShape(12.dp), color = Card,
                                 border = BorderStroke(if (sel) 2.dp else 1.dp, if (sel) AccentV else CardBorder),
-                                onClick = { onToggle(a, studioUrls[a.id]) }
+                                onClick = { pickAsset(a, studioUrls[a.id]) }
                             ) {
                                 Box(Modifier.height(112.dp)) {
                                     if (req != null && loader != null) {
@@ -1201,6 +1233,11 @@ fun ReferencePickerSheet(
                                             model = req, imageLoader = loader, contentDescription = a.id,
                                             modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
                                         )
+                                    }
+                                    if (isVideo) {
+                                        Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.55f), modifier = Modifier.align(Alignment.Center)) {
+                                            Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.padding(6.dp).size(22.dp))
+                                        }
                                     }
                                     if (sel) {
                                         Surface(shape = CircleShape, color = AccentV, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) {
@@ -1224,11 +1261,11 @@ fun ReferencePickerSheet(
                         }
                     }
                     TextButton(
-                        onClick = { scope.launch { load("") } },
+                        onClick = { scope.launch { load(homePath) } },
                         contentPadding = PaddingValues(horizontal = 4.dp)
                     ) {
                         Text(
-                            "Hub", color = if (path.isEmpty()) Color.White else AccentV,
+                            "Home", color = if (path == homePath) Color.White else AccentV,
                             fontSize = 13.sp, fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -1267,10 +1304,23 @@ fun ReferencePickerSheet(
                     }
                     Spacer(Modifier.height(8.dp))
                 }
-                val files = browse?.files ?: emptyList()
+                val files = (browse?.files ?: emptyList()).filter { f ->
+                    when (mediaMode) {
+                        "video" -> f.kind == "video"
+                        "image" -> f.kind == "image"
+                        else -> true
+                    }
+                }
                 when {
                     err != null -> Text(err!!, color = Warn, fontSize = 12.sp)
-                    files.isEmpty() -> Text("Nessuna immagine in questa cartella.", color = Muted, fontSize = 13.sp)
+                    files.isEmpty() -> Text(
+                        when (mediaMode) {
+                            "video" -> "Nessun video in questa cartella."
+                            "all" -> "Nessun media in questa cartella."
+                            else -> "Nessuna immagine in questa cartella."
+                        },
+                        color = Muted, fontSize = 13.sp
+                    )
                     else -> LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1280,7 +1330,8 @@ fun ReferencePickerSheet(
                         items(files, key = { it.path }) { f ->
                             val known = imported[f.path]
                             val sel = known != null && selectedIds.contains(known.id)
-                            val url = if (base.isBlank()) null
+                            val isVideo = f.kind == "video"
+                            val url = if (base.isBlank() || isVideo) null
                             else base.trimEnd('/') + "/api/v1/library/file?path=" + Uri.encode(f.path)
                             val req = rememberImgReq(url, loader)
                             Surface(
@@ -1293,7 +1344,8 @@ fun ReferencePickerSheet(
                                             val a = imported[f.path] ?: repo.api()
                                                 .importLibrary(LibraryImport(f.path))
                                                 .also { imported = imported + (f.path to it) }
-                                            onToggle(a, repo.assetUrl(a, true) ?: repo.assetUrl(a, false))
+                                            val thumb = repo.assetUrl(a, true) ?: repo.assetUrl(a, false)
+                                            pickAsset(a, thumb)
                                         } catch (e: Exception) {
                                             err = "Import fallito: ${e.message}"
                                         } finally {
@@ -1303,11 +1355,22 @@ fun ReferencePickerSheet(
                                 }
                             ) {
                                 Box(Modifier.height(112.dp)) {
-                                    if (req != null && loader != null) {
+                                    if (!isVideo && req != null && loader != null) {
                                         AsyncImage(
                                             model = req, imageLoader = loader, contentDescription = f.name,
                                             modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
                                         )
+                                    }
+                                    if (isVideo) {
+                                        Column(
+                                            Modifier.fillMaxSize().padding(8.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(Icons.Filled.PlayCircle, null, tint = AccentB, modifier = Modifier.size(34.dp))
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(f.name, color = Muted, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
                                     if (sel) {
                                         Surface(shape = CircleShape, color = AccentV, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) {
@@ -1375,6 +1438,7 @@ fun CreateVideoScreen(
     var selectedIds by remember { mutableStateOf(listOf<String>()) }
     // Sorgenti start frame: telefono o libreria Hub (stesso picker delle immagini).
     var pickerOpen by remember { mutableStateOf(false) }
+    var videoPickerOpen by remember { mutableStateOf(false) }
     var refUrls by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
     var prompt by rememberSaveable(initialPrompt) { mutableStateOf(initialPrompt ?: "") }
     // Solo 720p/480p: le uniche risoluzioni offerte per H3 (il manager allinea ai multipli di 32).
@@ -1564,8 +1628,34 @@ fun CreateVideoScreen(
                         Text("1", color = if (inputVideoId == null) Muted else AccentV, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text("Scegli un video dalla libreria Studio: verrà riframato in 9:16.", color = Muted, fontSize = 13.sp)
+                    Text("Scegli un video dalla libreria Studio o dal server: verrà riframato in 9:16.", color = Muted, fontSize = 13.sp)
                     Spacer(Modifier.height(8.dp))
+                    RefSourceButton("Dal server", Icons.Filled.PhotoLibrary, Modifier.fillMaxWidth()) {
+                        videoPickerOpen = true
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    if (inputVideoId != null && recentVideos.none { it.id == inputVideoId }) {
+                        val req = rememberImgReq(refUrls[inputVideoId], loader)
+                        Box(Modifier.size(160.dp, 120.dp).clip(RoundedCornerShape(14.dp)).background(Bg)) {
+                            if (req != null && loader != null) {
+                                AsyncImage(
+                                    model = req, imageLoader = loader!!, contentDescription = inputVideoId,
+                                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
+                                )
+                            }
+                            Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.55f), modifier = Modifier.align(Alignment.Center)) {
+                                Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.padding(7.dp).size(20.dp))
+                            }
+                            Surface(
+                                shape = CircleShape, color = Color.Black.copy(alpha = 0.6f),
+                                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                                onClick = { inputVideoId = null }
+                            ) {
+                                Icon(Icons.Filled.Close, null, tint = Color.White, modifier = Modifier.padding(3.dp).size(13.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
                     if (recentVideos.isEmpty()) {
                         Text("Nessun video in libreria. Generane uno prima.", color = Muted, fontSize = 13.sp)
                     } else {
@@ -1844,6 +1934,22 @@ fun CreateVideoScreen(
                 }
             },
             onDismiss = { pickerOpen = false }
+        )
+    }
+    if (videoPickerOpen) {
+        ReferencePickerSheet(
+            repo = repo,
+            loader = loader,
+            selectedIds = inputVideoId?.let { setOf(it) } ?: emptySet(),
+            maxRefs = 1,
+            mediaMode = "video",
+            onToggle = { _, _ -> },
+            onPickVideo = { asset, url ->
+                inputVideoId = if (inputVideoId == asset.id) null else asset.id
+                if (url != null) refUrls = refUrls + (asset.id to url)
+                videoPickerOpen = false
+            },
+            onDismiss = { videoPickerOpen = false }
         )
     }
 }
