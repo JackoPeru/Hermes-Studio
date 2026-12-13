@@ -5,7 +5,7 @@
   "apkUrl": "https://github.com/JackoPeru/Hermes-Studio/releases/download/studio-39/HermesStudio-39.apk",
   "assetSize": 22584960,
   "sha256": "65511a628b5aca46ee4ac3d245a66f474168e2281e40194a0b09e6dea8d89187",
-  "signature": "",
+  "signature": "MEUCIQCxR1do9mOwFP3go4HUy+i44wKeqDmMSqaqMBAhyxOwUwIgZ2sffLBwm/9ib7tXzrJz+pS2v8VTvsLYH6H0qkfn0xM=",
   "publishedAt": "2026-12-13T20:14:39Z",
   "notes": ["Browser media server: foto+video, navigazione Home/Su/cartelle, v2v da server"]
 }
