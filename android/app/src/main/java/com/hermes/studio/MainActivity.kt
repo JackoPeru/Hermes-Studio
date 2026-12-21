@@ -127,6 +127,15 @@ class MainActivity : ComponentActivity() {
                             LibraryScreen(repo, onAsset = { nav.navigate(it) }, onReuse = { nav.navigate(it) })
                         }
                         composable(
+                            "project/{id}",
+                            arguments = listOf(navArgument("id") { type = NavType.StringType })
+                        ) { backStack ->
+                            ProjectDetailScreen(
+                                repo, backStack.arguments?.getString("id") ?: "",
+                                onAsset = { nav.navigate(it) }
+                            )
+                        }
+                        composable(
                             "asset/{id}",
                             arguments = listOf(navArgument("id") { type = NavType.StringType })
                         ) { backStack ->

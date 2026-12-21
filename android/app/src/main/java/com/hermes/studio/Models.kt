@@ -139,5 +139,6 @@ data class Asset(
     val width: Int? = null,
     val height: Int? = null,
     val duration: Double? = null,
-    val created_at: String = ""
+    val created_at: String = "",
+    val prompt: String = ""
 )

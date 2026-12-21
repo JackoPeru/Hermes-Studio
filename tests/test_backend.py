@@ -212,6 +212,27 @@ def test_get_and_delete_asset(client):
     assert client.get(f"/api/v1/assets/{aid}/download").status_code == 404
     assert client.delete(f"/api/v1/assets/{aid}").status_code == 404
 
+def test_asset_prompt_from_job(client):
+    aid = _seed_asset(client)
+    created = client.post("/api/v1/jobs", json={"taskType": "image", "prompt": "a neon alley"})
+    assert created.status_code == 201, created.text
+    jid = created.json()["id"]
+    import app.db as dbmod
+    cx = dbmod.connect()
+    try:
+        cx.execute("UPDATE assets SET job_id=? WHERE id=?", (jid, aid))
+        cx.commit()
+    finally:
+        cx.close()
+    detail = client.get(f"/api/v1/assets/{aid}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["prompt"] == "a neon alley"
+    listed = client.get("/api/v1/assets")
+    assert listed.status_code == 200, listed.text
+    row = next(a for a in listed.json() if a["id"] == aid)
+    assert row["prompt"] == "a neon alley"
+
+
 def test_gpu_endpoint_shape(client, monkeypatch):
     import subprocess as _sp
     def fake_run(*a, **k):

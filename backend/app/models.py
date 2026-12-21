@@ -79,6 +79,7 @@ class AssetOut(BaseModel):
     height: int | None = None
     duration: float | None = None
     created_at: str
+    prompt: str = ""
 
 class LibraryEntry(BaseModel):
     name: str

@@ -191,6 +191,13 @@ fun formatDuration(s: Double?): String? {
     return "%d:%02d".format(total / 60, total % 60)
 }
 
+/** Titolo leggibile per card e ricerca; il prompt arriva dal backend. */
+fun assetTitle(a: Asset): String {
+    val source = a.prompt.ifBlank { a.job_id ?: a.id }
+    val firstLine = source.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+    return firstLine.take(42).ifBlank { a.id.take(14) }
+}
+
 /** Effetto che gira solo con app in primo piano (niente poll in background). */
 @Composable
 fun LaunchedEffectResumed(key: Any?, block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
@@ -320,6 +327,34 @@ fun LiveJobsCard(
     }
 }
 
+// ---------- Card globale per i job attivi ----------
+
+@Composable
+fun ActiveJobsBanner(jobs: List<Job>, onOpenJob: (String) -> Unit) {
+    if (jobs.isEmpty()) return
+    Surface(shape = CardShape, color = Card, border = BorderStroke(1.dp, AccentV.copy(alpha = 0.4f))) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.AutoAwesome, null, tint = AccentV, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Generazioni in corso (${jobs.size})", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+            jobs.take(3).forEach { j ->
+                Surface(shape = RoundedCornerShape(12.dp), color = Bg, onClick = { onOpenJob(j.id) }) {
+                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(j.prompt.take(60), color = Color.White, fontSize = 13.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(phaseLabel(j), color = Muted, fontSize = 12.sp)
+                        }
+                        StatusPill(jobLabel(j.status), false)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ---------- Home (mockup 01) ----------
 
 @Composable
@@ -355,7 +390,10 @@ fun HomeScreen(repo: StudioRepo, onNav: (String) -> Unit) {
             if (freshJobs != jobs) { jobs = freshJobs; repo.memJobs = freshJobs }
             val al = assetsD.await()
             if (al != assets) { assets = al; repo.memAssets = al }
-        } catch (_: Exception) {}
+            err = null
+        } catch (e: Exception) {
+            err = e.message
+        }
     }
     suspend fun refresh() {
         try {
@@ -477,6 +515,9 @@ fun HomeScreen(repo: StudioRepo, onNav: (String) -> Unit) {
             TextButton(onClick = { onNav("settings") }, contentPadding = PaddingValues(horizontal = 0.dp)) {
                 Text("Apri Impostazioni (raggiungibili anche offline)", color = AccentV, fontSize = 13.sp)
             }
+            TextButton(onClick = { scope.launch { refresh() } }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                Text("Riprova connessione", color = AccentV, fontSize = 13.sp)
+            }
         }
         item {
             SectionHeader(Icons.Filled.History, "Progetti recenti", "Vedi tutto", onAction = { onNav("library") })
@@ -504,7 +545,7 @@ fun HomeScreen(repo: StudioRepo, onNav: (String) -> Unit) {
                                     Icon(if (a.kind == "video") Icons.Filled.Videocam else Icons.Filled.Image, null, tint = Color.White, modifier = Modifier.size(15.dp))
                                     Spacer(Modifier.width(5.dp))
                                     Text(
-                                        a.job_id?.take(18) ?: a.id.take(14),
+                                        assetTitle(a),
                                         color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis
                                     )
@@ -636,7 +677,21 @@ fun CreateScreen(
     onOpenAsset: (String) -> Unit
 ) {
     var tab by rememberSaveable(initialTab) { mutableStateOf(if (initialTab == "video") 1 else 0) }
+    var activeJobs by remember { mutableStateOf<List<Job>>(emptyList()) }
+    LaunchedEffectResumed(Unit) {
+        while (true) {
+            val fresh = runCatching { repo.api().jobs(50) }.getOrNull().orEmpty()
+            val next = fresh.filter { it.status in setOf("queued", "preparing", "running", "cancelling") }
+            if (next != activeJobs) activeJobs = next
+            kotlinx.coroutines.delay(5000)
+        }
+    }
     Column(Modifier.fillMaxSize()) {
+        if (activeJobs.isNotEmpty()) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                ActiveJobsBanner(activeJobs, onOpenAsset)
+            }
+        }
         SingleChoiceSegmentedButtonRow(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
@@ -683,6 +738,7 @@ fun CreateImageScreen(
     var count by rememberSaveable { mutableStateOf(1) }
     var state by remember { mutableStateOf("Pronto") }
     var submitting by remember { mutableStateOf(false) }
+    var advancedOpen by rememberSaveable { mutableStateOf(false) }
     // Chiave stabile per batch: un retry dopo rotazione non duplica i job.
     var batchId by rememberSaveable { mutableStateOf(java.util.UUID.randomUUID().toString()) }
     // Fino a 10 riferimenti: il nodo Qwen 2.1 accetta image_1..image_16,
@@ -695,8 +751,9 @@ fun CreateImageScreen(
     // Sorgenti riferimenti: telefono (upload) o libreria del server (Hub).
     var pickerOpen by remember { mutableStateOf(false) }
     var refUrls by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
+    var imageCapabilities by remember { mutableStateOf<List<com.hermes.studio.CapTask>>(emptyList()) }
     // Job lanciati da qui: seguiti in schermata, senza passare dalla Home.
-    var tracked by remember { mutableStateOf<List<String>>(emptyList()) }
+    var tracked by rememberSaveable { mutableStateOf<ArrayList<String>>(arrayListOf()) }
     var liveJobs by remember { mutableStateOf<List<Job>>(emptyList()) }
     var resultAssets by remember { mutableStateOf<Map<String, Asset>>(emptyMap()) }
     var resultUrls by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
@@ -762,26 +819,25 @@ fun CreateImageScreen(
         StylePreset("minimale", "Minimale", Icons.Filled.CropSquare),
         StylePreset("vintage", "Vintage", Icons.Filled.FilterVintage)
     )
-    // Tier nomi familiari, pixel esatti. Tetto immagini 2K (2560×1440) dal manager;
-    // lo snap a 32px resta di sicurezza (dettaglio job mostra i reali).
+    // Dimensioni già normalizzate dal backend (multipli di 32): niente sorprese sul render.
     fun resOptions(f: String): List<Triple<String, Int, Int>> = when (f) {
         "16:9" -> listOf(
             Triple("2K · 2560 × 1440", 2560, 1440),
-            Triple("Full HD · 1920 × 1080", 1920, 1080),
-            Triple("HD · 1280 × 720", 1280, 720),
-            Triple("480p · 854 × 480", 854, 480)
+            Triple("Alta · 1920 × 1056", 1920, 1056),
+            Triple("Media · 1280 × 704", 1280, 704),
+            Triple("Bassa · 832 × 480", 832, 480)
         )
         "9:16" -> listOf(
             Triple("2K · 1440 × 2560", 1440, 2560),
-            Triple("Full HD · 1080 × 1920", 1080, 1920),
-            Triple("HD · 720 × 1280", 720, 1280),
-            Triple("480p · 480 × 854", 480, 854)
+            Triple("Alta · 1056 × 1920", 1056, 1920),
+            Triple("Media · 704 × 1280", 704, 1280),
+            Triple("Bassa · 480 × 832", 480, 832)
         )
         else -> listOf(
             Triple("2K · 1920 × 1920", 1920, 1920),
-            Triple("Full HD · 1080 × 1080", 1080, 1080),
-            Triple("HD · 720 × 720", 720, 720),
-            Triple("480p · 480 × 480", 480, 480)
+            Triple("Alta · 1056 × 1056", 1056, 1056),
+            Triple("Media · 704 × 704", 704, 704),
+            Triple("Bassa · 480 × 480", 480, 480)
         )
     }
     // Passi fissi: la qualità si sceglie con la risoluzione, non con un flag separato.
@@ -794,7 +850,12 @@ fun CreateImageScreen(
             loader = repo.imageLoader()
         } catch (_: Exception) {}
     }
-    LaunchedEffect(Unit) { refreshRecent() }
+    LaunchedEffect(Unit) {
+        refreshRecent()
+        try {
+            imageCapabilities = repo.api().capabilities().image
+        } catch (_: Exception) {}
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         state = "Caricamento foto…"
@@ -847,6 +908,16 @@ fun CreateImageScreen(
             }
         }
         item {
+            TextButton(onClick = { advancedOpen = !advancedOpen }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                Text(if (advancedOpen) "Nascondi avanzate" else "Avanzate", color = AccentV, fontSize = 14.sp)
+                Icon(
+                    if (advancedOpen) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    null, tint = AccentV, modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        if (advancedOpen) {
+        item {
             Text("Stile (opzionale)", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             Text(
                 "Nessuno selezionato = prompt puro. Tocca per attivare, ritocca per togliere.",
@@ -897,6 +968,7 @@ fun CreateImageScreen(
                     Box(Modifier.weight(1f)) { DropDownField("Numero", "$count", listOf("1", "2", "4"), { count = it.toInt() }, Icons.Filled.Layers) }
                 }
             }
+        }
         }
         item {
             Surface(shape = CardShape, color = Card, border = BorderStroke(1.dp, CardBorder)) {
@@ -949,6 +1021,10 @@ fun CreateImageScreen(
                 }
             }
         }
+        val isEdit = refIds.isNotEmpty()
+        val requiredImageTask = if (isEdit) "image-to-image" else "text-to-image"
+        val imageCap = imageCapabilities.firstOrNull { it.task == requiredImageTask }
+        val imageEnabled = imageCap?.enabled != false
         item {
             Surface(shape = CardShape, color = Card, border = BorderStroke(1.dp, AccentV.copy(alpha = 0.25f))) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -960,15 +1036,14 @@ fun CreateImageScreen(
                         Text("Qwen Image", fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("Generazione immagini di alta qualità", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(4.dp))
-                        StatusPill("Pronto", true)
+                        StatusPill(if (imageEnabled) "Pronto" else "Non pronto", imageEnabled)
                     }
                     Icon(Icons.Filled.ChevronRight, null, tint = Muted)
                 }
             }
         }
         item {
-            val isEdit = refIds.isNotEmpty()
-            GradientButton(if (isEdit) "Ritocca immagine" else "Genera immagine", Icons.Filled.AutoAwesome, enabled = prompt.isNotBlank() && !submitting, onClick = {
+            GradientButton(if (isEdit) "Ritocca immagine" else "Genera immagine", Icons.Filled.AutoAwesome, enabled = prompt.isNotBlank() && !submitting && imageEnabled, onClick = {
                 if (submitting) return@GradientButton
                 val opts = resOptions(format)
                 val sel = opts.firstOrNull { it.first == resolution } ?: opts.getOrNull(1) ?: opts.first()
@@ -979,12 +1054,12 @@ fun CreateImageScreen(
                 scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     try {
                         val api = repo.api()
-                        tracked = emptyList(); liveJobs = emptyList()
+                        tracked = arrayListOf(); liveJobs = emptyList()
                         repeat(count) {
                             val j = api.createJob(JobCreate("image", prompt, null, null, null, sel.second, sel.third, steps, null, null, preset.takeIf { it.isNotBlank() }, refs, "app-$batchId-$it-${prompt.hashCode()}"))
                             // Aggiorna subito: se il batch si interrompe, i job
                             // già accettati restano visibili e tracciati.
-                            tracked = tracked + j.id
+                            tracked = ArrayList(tracked + j.id)
                             liveJobs = liveJobs + j
                         }
                         state = (if (isEdit) "Ritocco" else "Generazione") + " avviata (${sel.second}×${sel.third}, $steps passi): segui qui sotto."
@@ -1441,14 +1516,14 @@ fun CreateVideoScreen(
     var videoPickerOpen by remember { mutableStateOf(false) }
     var refUrls by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
     var prompt by rememberSaveable(initialPrompt) { mutableStateOf(initialPrompt ?: "") }
-    // Solo 720p/480p: le uniche risoluzioni offerte per H3 (il manager allinea ai multipli di 32).
+    // Dimensioni già normalizzate dal backend: il render non cambia più i valori scelti.
     val videoFormats = mapOf(
-        "16:9 · 720p" to (1280 to 720),
-        "16:9 · 480p" to (854 to 480),
-        "9:16 · 720p" to (720 to 1280),
-        "9:16 · 480p" to (480 to 854)
+        "16:9 · 1280 × 704" to (1280 to 704),
+        "16:9 · 832 × 480" to (832 to 480),
+        "9:16 · 704 × 1280" to (704 to 1280),
+        "9:16 · 480 × 832" to (480 to 832)
     )
-    var format by rememberSaveable { mutableStateOf("16:9 · 720p") }
+    var format by rememberSaveable { mutableStateOf("16:9 · 1280 × 704") }
     // Modalità workflow H3 (verificate con render reali): ognuna ha preset e
     // requisiti propri. Default i2v, il caso più comune.
     var mode by rememberSaveable { mutableStateOf("i2v") }
@@ -1467,11 +1542,13 @@ fun CreateVideoScreen(
     var duration by rememberSaveable { mutableStateOf("5 s") }
     var state by remember { mutableStateOf("Pronto") }
     var submitting by remember { mutableStateOf(false) }
+    var advancedOpen by rememberSaveable { mutableStateOf(false) }
     var batchId by rememberSaveable { mutableStateOf(java.util.UUID.randomUUID().toString()) }
     var capsVideo by remember { mutableStateOf<com.hermes.studio.CapTask?>(null) }
+    var capsTextVideo by remember { mutableStateOf<com.hermes.studio.CapTask?>(null) }
     var loader by remember { mutableStateOf<coil.ImageLoader?>(null) }
     // Job lanciato da qui: seguito in schermata, risultato visibile subito.
-    var tracked by remember { mutableStateOf<List<String>>(emptyList()) }
+    var tracked by rememberSaveable { mutableStateOf<ArrayList<String>>(arrayListOf()) }
     var liveJobs by remember { mutableStateOf<List<Job>>(emptyList()) }
     var resultAssets by remember { mutableStateOf<Map<String, Asset>>(emptyMap()) }
     var resultUrls by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
@@ -1544,12 +1621,17 @@ fun CreateVideoScreen(
             val api = repo.api()
             val capsD = scope.async(kotlinx.coroutines.Dispatchers.IO) { api.capabilities() }
             val vidsD = scope.async(kotlinx.coroutines.Dispatchers.IO) { api.assets("video").take(24) }
-            capsVideo = capsD.await().video.firstOrNull { it.task == "image-to-video" }
+            val videoCaps = capsD.await().video
+            capsVideo = videoCaps.firstOrNull { it.task == "image-to-video" }
+            capsTextVideo = videoCaps.firstOrNull { it.task == "text-to-video" }
             loader = repo.imageLoader()
             recentVideos = vidsD.await()
         } catch (_: Exception) {}
     }
-    LaunchedEffect(Unit) { refresh() }
+    LaunchedEffect(Unit) {
+        if (format !in videoFormats) format = videoFormats.keys.first()
+        refresh()
+    }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         if (limitRefs() == 0) {
@@ -1782,6 +1864,16 @@ fun CreateVideoScreen(
             }
         }
         item {
+            TextButton(onClick = { advancedOpen = !advancedOpen }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                Text(if (advancedOpen) "Nascondi avanzate" else "Avanzate", color = AccentV, fontSize = 14.sp)
+                Icon(
+                    if (advancedOpen) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    null, tint = AccentV, modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        if (advancedOpen) {
+        item {
             Text("Stile di movimento", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             Text("I suggerimenti vengono aggiunti al prompt come testo.", color = Muted, fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
@@ -1816,6 +1908,9 @@ fun CreateVideoScreen(
                 Text("Output verticale 9:16 · il video di partenza viene riframato.", color = Muted, fontSize = 12.sp)
             }
         }
+        }
+        val activeVideoCap = if (mode == "t2v") capsTextVideo else capsVideo
+        val videoEnabled = activeVideoCap?.enabled != false
         item {
             Surface(shape = CardShape, color = Card, border = BorderStroke(1.dp, AccentB.copy(alpha = 0.25f))) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1827,14 +1922,14 @@ fun CreateVideoScreen(
                         Text("MiniMax H3 turbo", fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("5 modalità · preset manager verificati", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(4.dp))
-                        StatusPill(if (capsVideo?.enabled == true) "Pronto" else "Non pronto", capsVideo?.enabled == true)
+                        StatusPill(if (videoEnabled) "Pronto" else "Non pronto", videoEnabled)
                     }
                     Icon(Icons.Filled.ChevronRight, null, tint = Muted)
                 }
             }
         }
         item {
-            val dims = if (mode == "v2v") (768 to 1344) else (videoFormats[format] ?: (1280 to 720))
+            val dims = if (mode == "v2v") (768 to 1344) else (videoFormats[format] ?: (1280 to 704))
             val durSecs = duration.substringBefore(" ").toDoubleOrNull() ?: 5.0
             val sids = selectedIds.toList()
             val ready = prompt.isNotBlank() && when (mode) {
@@ -1844,7 +1939,7 @@ fun CreateVideoScreen(
                 "v2v" -> inputVideoId != null
                 else -> true
             }
-            GradientButton("Avvia rendering", Icons.Filled.PlayArrow, enabled = ready && !submitting, onClick = {
+            GradientButton("Avvia rendering", Icons.Filled.PlayArrow, enabled = ready && !submitting && videoEnabled, onClick = {
                 if (submitting) return@GradientButton
                 state = "Accodamento…"
                 submitting = true
@@ -1859,7 +1954,7 @@ fun CreateVideoScreen(
                                 input_video_asset_id = if (mode == "v2v") inputVideoId else null
                             )
                         )
-                        tracked = listOf(created.id)
+                        tracked = arrayListOf(created.id)
                         liveJobs = listOf(created)
                         state = "Rendering avviato (${durSecs.toInt()} s): segui qui sotto."
                         batchId = java.util.UUID.randomUUID().toString()
@@ -2021,7 +2116,8 @@ fun LibraryScreen(repo: StudioRepo, onAsset: (String) -> Unit, onReuse: (String)
         mutableStateOf(
             assets.filter { a ->
                 (filter != "Preferiti" || favIds.contains(a.id)) &&
-                    (q.isBlank() || a.id.contains(q, true) || (a.job_id ?: "").contains(q, true))
+                    (q.isBlank() || a.id.contains(q, true) || a.prompt.contains(q, true) ||
+                        (a.job_id ?: "").contains(q, true))
             }.let { if (sortNewest) it.sortedByDescending { a -> a.created_at } else it.sortedBy { a -> a.created_at } }
         )
     }
@@ -2048,7 +2144,7 @@ fun LibraryScreen(repo: StudioRepo, onAsset: (String) -> Unit, onReuse: (String)
             }
         }
     }
-    LaunchedEffect(filter) {
+    LaunchedEffectResumed(filter) {
         scope.launch(kotlinx.coroutines.Dispatchers.IO) { reload() }
     }
     val filters = listOf("Tutto" to Icons.Filled.Apps, "Immagini" to Icons.Filled.Image, "Video" to Icons.Filled.Videocam, "Preferiti" to Icons.Filled.Favorite)
@@ -2087,6 +2183,9 @@ fun LibraryScreen(repo: StudioRepo, onAsset: (String) -> Unit, onReuse: (String)
                 if (err != null) {
                     Spacer(Modifier.height(6.dp))
                     Text("Offline: $err", color = Warn, fontSize = 13.sp)
+                    TextButton(onClick = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { reload() } }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                        Text("Riprova", color = AccentV, fontSize = 13.sp)
+                    }
                 }
             }
         }
@@ -2119,7 +2218,10 @@ fun LibraryScreen(repo: StudioRepo, onAsset: (String) -> Unit, onReuse: (String)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(projects, key = { it.id }) { p ->
                 val req = rememberImgReq(p.asset_ids.firstNotNullOfOrNull { urls[it] }, loader)
-                        Surface(shape = RoundedCornerShape(16.dp), color = Card, border = BorderStroke(1.dp, CardBorder)) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp), color = Card, border = BorderStroke(1.dp, CardBorder),
+                            onClick = { onAsset("project/${p.id}") }
+                        ) {
                             Box(Modifier.size(140.dp, 112.dp)) {
                                 if (req != null && loader != null) {
                                     AsyncImage(
@@ -2209,7 +2311,7 @@ fun LibraryScreen(repo: StudioRepo, onAsset: (String) -> Unit, onReuse: (String)
                             Icon(if (a.kind == "video") Icons.Filled.Videocam else Icons.Filled.Image, null, tint = Color.White, modifier = Modifier.size(13.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                a.job_id?.take(14) ?: a.id.take(10),
+                                assetTitle(a),
                                 color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
@@ -2259,6 +2361,79 @@ fun LibraryScreen(repo: StudioRepo, onAsset: (String) -> Unit, onReuse: (String)
     }
 }
 
+// ---------- Dettaglio progetto ----------
+
+@Composable
+fun ProjectDetailScreen(repo: StudioRepo, projectId: String, onAsset: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var project by remember { mutableStateOf<Project?>(null) }
+    var assets by remember { mutableStateOf<List<Asset>>(emptyList()) }
+    var urls by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
+    var loader by remember { mutableStateOf<coil.ImageLoader?>(null) }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(projectId) {
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val p = repo.api().projects().firstOrNull { it.id == projectId }
+                project = p
+                loader = repo.imageLoader()
+                val ids = p?.asset_ids?.toSet().orEmpty()
+                val selected = repo.api().assets().filter { it.id in ids }
+                assets = selected
+                urls = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    selected.associate { a -> a.id to (repo.assetUrl(a, true) ?: repo.assetUrl(a, false)) }
+                }
+                err = null
+            } catch (e: Exception) {
+                err = e.message
+            }
+        }
+    }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(3),
+        modifier = Modifier.fillMaxSize().imePadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(project?.name ?: "Progetto", fontWeight = FontWeight.Bold, fontSize = 26.sp)
+                Text("${assets.size} elementi", color = Muted, fontSize = 13.sp)
+                err?.let { Text("Errore: $it", color = Warn, fontSize = 13.sp) }
+            }
+        }
+        if (assets.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text("Nessun elemento in questo progetto.", color = Muted, fontSize = 14.sp,
+                    modifier = Modifier.padding(vertical = 24.dp))
+            }
+        }
+        items(assets, key = { it.id }) { a ->
+            val req = rememberImgReq(urls[a.id], loader)
+            Box(
+                Modifier.aspectRatio(0.72f).clip(RoundedCornerShape(14.dp)).background(Card)
+                    .clickable { onAsset("asset/${a.id}") }
+            ) {
+                if (req != null && loader != null) {
+                    AsyncImage(
+                        model = req, imageLoader = loader!!, contentDescription = assetTitle(a),
+                        modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
+                    )
+                }
+                Box(Modifier.fillMaxSize().background(Scrim))
+                Text(
+                    assetTitle(a), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                )
+            }
+        }
+    }
+}
+
 // ---------- Impostazioni ----------
 
 @Composable
@@ -2267,6 +2442,8 @@ fun SettingsScreen(repo: StudioRepo, updater: AppUpdateManager) {
     var base by remember { mutableStateOf("") }
     var tok by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
+    var tokenVisible by rememberSaveable { mutableStateOf(false) }
+    var showPruneConfirm by rememberSaveable { mutableStateOf(false) }
     var storage by remember { mutableStateOf<StorageOut?>(null) }
     var queueLen by remember { mutableStateOf<Int?>(null) }
     var gpus by remember { mutableStateOf<List<GpuInfo>>(emptyList()) }
@@ -2331,7 +2508,19 @@ fun SettingsScreen(repo: StudioRepo, updater: AppUpdateManager) {
                     )
                     OutlinedTextField(
                         tok, { tok = it }, label = { Text("Token di pairing") },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true
+                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        visualTransformation = if (tokenVisible)
+                            androidx.compose.ui.text.input.VisualTransformation.None
+                        else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { tokenVisible = !tokenVisible }) {
+                                Icon(
+                                    if (tokenVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (tokenVisible) "Nascondi token" else "Mostra token",
+                                    tint = Muted
+                                )
+                            }
+                        }
                     )
                     GradientButton("Salva e testa", Icons.Filled.Check, onClick = {
                         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -2362,15 +2551,7 @@ fun SettingsScreen(repo: StudioRepo, updater: AppUpdateManager) {
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = {
-                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                try {
-                                    val r = repo.api().prune(PruneBody())
-                                    msg = "Pulizia: ${r.deleted_jobs} job, ${r.deleted_uploads} file (${r.freed_bytes / 1024} KB)."
-                                    refreshSystem()
-                                } catch (e: Exception) { msg = "Pulizia fallita: ${e.message}" }
-                            }
-                        }, contentPadding = PaddingValues(0.dp)) {
+                        TextButton(onClick = { showPruneConfirm = true }, contentPadding = PaddingValues(0.dp)) {
                             Icon(Icons.Filled.DeleteSweep, null, tint = AccentV, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Pulisci cronologia (falliti >30gg, upload >7gg)", color = AccentV, fontSize = 13.sp)
@@ -2491,6 +2672,30 @@ fun SettingsScreen(repo: StudioRepo, updater: AppUpdateManager) {
                 }
             }
         }
+    }
+    if (showPruneConfirm) {
+        AlertDialog(
+            onDismissRequest = { showPruneConfirm = false },
+            title = { Text("Pulire la cronologia?") },
+            text = { Text("Verranno eliminati i job falliti oltre 30 giorni e gli upload oltre 7 giorni. L'azione non può essere annullata.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        try {
+                            val r = repo.api().prune(PruneBody())
+                            msg = "Pulizia: ${r.deleted_jobs} job, ${r.deleted_uploads} file (${r.freed_bytes / 1024} KB)."
+                            refreshSystem()
+                        } catch (e: Exception) {
+                            msg = "Pulizia fallita: ${e.message}"
+                        }
+                    }
+                    showPruneConfirm = false
+                }) { Text("Pulisci", color = Warn) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPruneConfirm = false }) { Text("Annulla", color = Muted) }
+            }
+        )
     }
 }
 

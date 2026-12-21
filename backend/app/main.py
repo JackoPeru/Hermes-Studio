@@ -1286,20 +1286,22 @@ async def list_assets(kind: str | None = None, favorite: bool = False,
                       _: None = Depends(require_auth)):
     cx = db.connect()
     try:
+        asset_select = "SELECT a.*, j.prompt AS prompt FROM assets a LEFT JOIN jobs j ON j.id=a.job_id"
         if favorite and kind:
             rows = cx.execute(
-                "SELECT a.* FROM assets a JOIN favorites f ON f.asset_id=a.id "
+                asset_select + " JOIN favorites f ON f.asset_id=a.id "
                 "WHERE a.kind=? ORDER BY a.created_at DESC LIMIT ?", (kind, limit)).fetchall()
         elif favorite:
             rows = cx.execute(
-                "SELECT a.* FROM assets a JOIN favorites f ON f.asset_id=a.id "
+                asset_select + " JOIN favorites f ON f.asset_id=a.id "
                 "ORDER BY a.created_at DESC LIMIT ?", (limit,)).fetchall()
         elif kind:
-            rows = cx.execute("SELECT * FROM assets WHERE kind=? ORDER BY created_at DESC LIMIT ?",
-                              (kind, limit)).fetchall()
+            rows = cx.execute(
+                asset_select + " WHERE a.kind=? ORDER BY a.created_at DESC LIMIT ?",
+                (kind, limit)).fetchall()
         else:
-            rows = cx.execute("SELECT * FROM assets ORDER BY created_at DESC LIMIT ?",
-                              (limit,)).fetchall()
+            rows = cx.execute(
+                asset_select + " ORDER BY a.created_at DESC LIMIT ?", (limit,)).fetchall()
         out = []
         for r in rows:
             out.append(_asset_row_to_out(r))
@@ -1313,20 +1315,25 @@ def _asset_row_to_out(r) -> AssetOut:
         duration = r["duration"]
     except (IndexError, KeyError):
         duration = None
+    try:
+        prompt = r["prompt"] or ""
+    except (IndexError, KeyError):
+        prompt = ""
     # URL sempre presente per immagini/video: se il thumb manca, l'endpoint
     # lo rigenera (prima il client non lo chiamava mai e restava senza).
     th = f"/api/v1/assets/{r['id']}/thumbnail" if r["kind"] in ("image", "video") else None
     return AssetOut(id=r["id"], kind=r["kind"], path=f"/api/v1/assets/{r['id']}/download",
-                    thumb=th,
-                    job_id=r["job_id"], width=r["width"], height=r["height"],
-                    duration=duration, created_at=db.iso(r["created_at"]))
+                    thumb=th, job_id=r["job_id"], width=r["width"], height=r["height"],
+                    duration=duration, created_at=db.iso(r["created_at"]), prompt=prompt)
 
 
 @app.get("/api/v1/assets/{aid}", response_model=AssetOut)
 async def get_asset(aid: str, _: None = Depends(require_auth)):
     cx = db.connect()
     try:
-        r = cx.execute("SELECT * FROM assets WHERE id=?", (aid,)).fetchone()
+        r = cx.execute(
+            "SELECT a.*, j.prompt AS prompt FROM assets a "
+            "LEFT JOIN jobs j ON j.id=a.job_id WHERE a.id=?", (aid,)).fetchone()
         if not r:
             raise HTTPException(404, "asset not found")
         return _asset_row_to_out(r)
