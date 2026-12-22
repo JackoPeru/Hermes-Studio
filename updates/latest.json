@@ -5,7 +5,7 @@
   "apkUrl": "https://github.com/JackoPeru/Hermes-Studio/releases/download/studio-40/HermesStudio-40.apk",
   "assetSize": 22617728,
   "sha256": "ad9c6a15f7e7acc65e651e7277738941d8f83cc19485796cc141e075c831c823",
-  "signature": "",
+  "signature": "MEQCIAXXGtrF89ti7Fs6l5hwpPedpmCOkr1A4WRLizmea3I9AiBmzw1WQNEuYvze2y4UdexMjJ03e8nBLvOKvWrepqUMYA==",
   "publishedAt": "2026-12-21T23:35:42Z",
   "notes": ["feat(studio): migliora UX, progetti e affidabilità"]
 }
