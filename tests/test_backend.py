@@ -101,6 +101,29 @@ def test_video_enqueue_uses_manager_preset(client, monkeypatch):
     assert p["video_preset"] == "journey_video_preview"
     assert p["asset_ids"] == [aid]
 
+
+def test_video_negative_prompt_default_and_custom(client):
+    aid = _seed_asset(client)
+
+    def create(extra):
+        body = {"taskType": "video", "prompt": "test", "asset_ids": [aid], "video_mode": "ref2va", **extra}
+        r = client.post("/api/v1/jobs", json=body)
+        assert r.status_code == 201, r.text
+        import app.db as dbmod
+        cx = dbmod.connect()
+        try:
+            row = cx.execute("SELECT params FROM jobs WHERE id=?", (r.json()["id"],)).fetchone()
+        finally:
+            cx.close()
+        return json.loads(row["params"])
+
+    default = create({})
+    assert "two women" in default["negative_prompt"]
+    custom = create({"negative_prompt": "custom negative", "use_custom_negative_prompt": True})
+    assert custom["negative_prompt"] == "custom negative"
+    ignored = create({"negative_prompt": "ignored", "use_custom_negative_prompt": False})
+    assert ignored["negative_prompt"] != "ignored"
+
 def test_image_edit_mode_maps_preset(client):
     import app.db as dbmod
     aid = _seed_asset(client)
@@ -267,6 +290,7 @@ async def test_video_worker_done_path(client, tmp_path, monkeypatch):
             " VALUES(?,?,?,?,?,?,?,?,?)",
             (jid, "video", "queued", "comfyui", "minimax-h3-turbo-4step", "onde",
              json.dumps({"width": 768, "height": 1344, "steps": 4, "seed": 1,
+                         "negative_prompt": "test negative",
                          "asset_ids": [aid, aid2], "video_preset": "journey_video_preview_chained"}),
              dbmod.now(), dbmod.now()))
         cx.commit()
@@ -291,6 +315,7 @@ async def test_video_worker_done_path(client, tmp_path, monkeypatch):
     monkeypatch.setattr(_aio, "sleep", no_sleep)
     await m._run_one_video(jid)
     assert seen["preset"] == "journey_video_preview_chained"
+    assert seen["params"]["negative_prompt"] == "test negative"
     cx = dbmod.connect()
     try:
         row = cx.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()

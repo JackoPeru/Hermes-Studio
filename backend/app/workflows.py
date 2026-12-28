@@ -9,6 +9,39 @@ from __future__ import annotations
 
 DEFAULT_NEGATIVE = "low quality, blurry, watermark, text, deformed"
 
+H3_NEGATIVE = (
+    "different face, different person, generic face, extra people, extra heads, "
+    "man visible, deformed face, deformed hands, extra fingers, short hair, "
+    "straight hair, lighter skin, blurry, cartoon, text, watermark, standing, full body"
+)
+H3_REF2VA_NEGATIVE = (
+    "two women, two people, duplicate face, different face, extra person, extra heads, "
+    "wrong hair, straight hair, blonde hair, lighter skin, deformed face, deformed hands, "
+    "extra fingers, blurry, cartoon, text, watermark, wide shot, full body"
+)
+VIDEO_NEGATIVE_PROMPTS = {
+    "journey_video_preview": H3_NEGATIVE,
+    "journey_video_preview_chained": H3_NEGATIVE,
+    "journey_video_preview_fl": H3_NEGATIVE,
+    "journey_video_preview_ref2va": H3_REF2VA_NEGATIVE,
+    "journey_video_preview_ref2va_noastro": H3_REF2VA_NEGATIVE,
+    "journey_video_t2v": DEFAULT_NEGATIVE + ", extra people, extra heads, deformed hands, extra fingers",
+    "journey_video_reframe916": DEFAULT_NEGATIVE + ", cropped face, distorted face, black bars",
+}
+
+
+def video_negative_prompt(preset: str, custom: str | None, use_custom: bool) -> str:
+    """Negative prompt del workflow; il flag sblocca solo il valore personalizado."""
+    if use_custom and custom and custom.strip():
+        return custom.strip()
+    if preset in VIDEO_NEGATIVE_PROMPTS:
+        return VIDEO_NEGATIVE_PROMPTS[preset]
+    if "ref2va" in preset:
+        return H3_REF2VA_NEGATIVE
+    if preset.startswith("journey_video_"):
+        return H3_NEGATIVE
+    return DEFAULT_NEGATIVE
+
 # Style presets are PROMPT TEMPLATES ONLY (no model change). Optional: none selected = prompt puro.
 STYLE_TEMPLATES = {
     "cinematico": "{p}, cinematic lighting, film still, shallow depth of field",

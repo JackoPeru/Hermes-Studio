@@ -28,7 +28,7 @@ from .models import (
     LibraryEntry, LibraryImport, LibraryOut, ProjectIn, ProjectOut, PruneIn, PruneOut,
 )
 from .storage import make_thumb, probe_video, safe_name, video_thumb
-from .workflows import DEFAULT_NEGATIVE, apply_style
+from .workflows import DEFAULT_NEGATIVE, apply_style, video_negative_prompt
 
 # Single worker: serialized dispatch matches VRAM reality (never assume 2 heavy models resident).
 _worker_task: asyncio.Task | None = None
@@ -572,6 +572,7 @@ async def _run_one_video(job_id: str) -> None:
             preset = params.get("video_preset") or "journey_video_preview"
             mparams = {
                 "prompt": prompt_text,
+                "negative_prompt": params.get("negative_prompt") or DEFAULT_NEGATIVE,
                 "input_images": staged,
                 "width": int(params.get("width") or 1344),
                 "height": int(params.get("height") or 768),
@@ -1070,7 +1071,8 @@ async def create_job(body: JobCreate, _: None = Depends(require_auth)):
         steps = body.steps or 4
         seed = body.seed if body.seed is not None else random.randint(0, 2**31 - 1)
         params = {"width": w, "height": h, "steps": steps, "seed": seed,
-                  "negative_prompt": body.negative_prompt, "style_preset": None,
+                  "negative_prompt": video_negative_prompt(preset, body.negative_prompt, body.use_custom_negative_prompt),
+                  "style_preset": None,
                   "asset_ids": asset_ids, "video_preset": preset,
                   "video_mode": mode,
                   "input_video_asset_id": body.input_video_asset_id,

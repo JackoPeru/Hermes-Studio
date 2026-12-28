@@ -58,7 +58,8 @@ data class JobCreate(
     val asset_ids: List<String> = emptyList(),
     val idempotency_key: String? = null,
     val video_mode: String? = null,
-    val input_video_asset_id: String? = null
+    val input_video_asset_id: String? = null,
+    val use_custom_negative_prompt: Boolean? = null
 )
 
 @JsonClass(generateAdapter = true)

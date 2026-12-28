@@ -1543,6 +1543,8 @@ fun CreateVideoScreen(
     var state by remember { mutableStateOf("Pronto") }
     var submitting by remember { mutableStateOf(false) }
     var advancedOpen by rememberSaveable { mutableStateOf(false) }
+    var useCustomNegative by rememberSaveable { mutableStateOf(false) }
+    var customNegativeText by rememberSaveable { mutableStateOf("") }
     var batchId by rememberSaveable { mutableStateOf(java.util.UUID.randomUUID().toString()) }
     var capsVideo by remember { mutableStateOf<com.hermes.studio.CapTask?>(null) }
     var capsTextVideo by remember { mutableStateOf<com.hermes.studio.CapTask?>(null) }
@@ -1874,6 +1876,22 @@ fun CreateVideoScreen(
         }
         if (advancedOpen) {
         item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Negative prompt personalizzato", modifier = Modifier.weight(1f), fontSize = 14.sp)
+                Switch(checked = useCustomNegative, onCheckedChange = { useCustomNegative = it })
+            }
+            if (useCustomNegative) {
+                OutlinedTextField(
+                    value = customNegativeText,
+                    onValueChange = { customNegativeText = it.take(2000) },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    placeholder = { Text("Vuoto = negative prompt del workflow") }
+                )
+                Text("Il flag è disattivo di default: il backend usa il negative prompt specifico del preset.", color = Muted, fontSize = 12.sp)
+            }
+        }
+        item {
             Text("Stile di movimento", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             Text("I suggerimenti vengono aggiunti al prompt come testo.", color = Muted, fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
@@ -1947,11 +1965,19 @@ fun CreateVideoScreen(
                     try {
                         val created = repo.api().createJob(
                             JobCreate(
-                                "video", prompt, null, "minimax-h3-turbo-4step", null,
-                                dims.first, dims.second, 4, null, durSecs, null, sids,
-                                "app-v-$batchId-${prompt.hashCode()}",
+                                taskType = "video",
+                                prompt = prompt,
+                                model = "minimax-h3-turbo-4step",
+                                negative_prompt = if (useCustomNegative) customNegativeText else null,
+                                width = dims.first,
+                                height = dims.second,
+                                steps = 4,
+                                duration = durSecs,
+                                asset_ids = sids,
+                                idempotency_key = "app-v-$batchId-${prompt.hashCode()}",
                                 video_mode = mode,
-                                input_video_asset_id = if (mode == "v2v") inputVideoId else null
+                                input_video_asset_id = if (mode == "v2v") inputVideoId else null,
+                                use_custom_negative_prompt = useCustomNegative
                             )
                         )
                         tracked = arrayListOf(created.id)

@@ -43,6 +43,7 @@ class JobCreate(BaseModel):
     duration: float | None = Field(default=None, ge=2, le=10)
     video_mode: str | None = Field(default=None, max_length=32)
     input_video_asset_id: str | None = Field(default=None, max_length=64)
+    use_custom_negative_prompt: bool = False
     style_preset: str | None = None  # prompt template only, optional
     asset_ids: list[str] = Field(default_factory=list)
     idempotency_key: str | None = Field(default=None, max_length=128)
