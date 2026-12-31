@@ -733,6 +733,7 @@ fun CreateImageScreen(
     var prompt by rememberSaveable(initialPrompt) { mutableStateOf(initialPrompt ?: "") }
     // Stile facoltativo: null = nessuno (prompt puro). Tocca per attivare, ritocca per togliere.
     var preset by rememberSaveable { mutableStateOf("") }
+    var modelChoice by rememberSaveable { mutableStateOf("Qwen Image") }
     var format by rememberSaveable { mutableStateOf("1:1") }
     var resolution by rememberSaveable { mutableStateOf("") }
     var count by rememberSaveable { mutableStateOf(1) }
@@ -950,6 +951,9 @@ fun CreateImageScreen(
             }
         }
         item {
+            DropDownField("Modello", modelChoice, listOf("Qwen Image", "DreamLite2"), { modelChoice = it }, Icons.Filled.AutoAwesome)
+        }
+        item {
             val resOpts = resOptions(format)
             // Default prudente: Full HD (indice 1), non il massimo. Scelta esplicita rispettata.
             val resSel = resOpts.firstOrNull { it.first == resolution } ?: resOpts.getOrNull(1) ?: resOpts.first()
@@ -1033,7 +1037,7 @@ fun CreateImageScreen(
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Qwen Image", fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(modelChoice, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("Generazione immagini di alta qualità", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(4.dp))
                         StatusPill(if (imageEnabled) "Pronto" else "Non pronto", imageEnabled)
@@ -1056,7 +1060,7 @@ fun CreateImageScreen(
                         val api = repo.api()
                         tracked = arrayListOf(); liveJobs = emptyList()
                         repeat(count) {
-                            val j = api.createJob(JobCreate("image", prompt, null, null, null, sel.second, sel.third, steps, null, null, preset.takeIf { it.isNotBlank() }, refs, "app-$batchId-$it-${prompt.hashCode()}"))
+                            val j = api.createJob(JobCreate("image", prompt, null, if (modelChoice == "DreamLite2") "dreamlite2" else null, null, sel.second, sel.third, steps, null, null, preset.takeIf { it.isNotBlank() }, refs, "app-$batchId-$it-${prompt.hashCode()}"))
                             // Aggiorna subito: se il batch si interrompe, i job
                             // già accettati restano visibili e tracciati.
                             tracked = ArrayList(tracked + j.id)

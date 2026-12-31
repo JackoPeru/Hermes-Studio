@@ -137,6 +137,36 @@ def test_image_edit_mode_maps_preset(client):
         cx.close()
     assert json.loads(row["params"])["image_preset"] == "edit_image"
 
+def test_dreamlite2_model_and_presets(client):
+    r = client.get("/api/v1/capabilities")
+    assert r.status_code == 200
+    assert any(t["model"] == "dreamlite2" for t in r.json()["image"])
+
+    r = client.post("/api/v1/jobs", json={"taskType": "image", "prompt": "test", "model": "dreamlite2"})
+    assert r.status_code == 201, r.text
+    assert r.json()["model"] == "dreamlite2"
+    import app.db as dbmod
+    cx = dbmod.connect()
+    try:
+        row = cx.execute("SELECT params FROM jobs WHERE id=?", (r.json()["id"],)).fetchone()
+    finally:
+        cx.close()
+    assert json.loads(row["params"])["image_preset"] == "dreamlite2_t2i"
+
+    aid = _seed_asset(client)
+    r = client.post("/api/v1/jobs", json={"taskType": "image", "prompt": "edit", "model": "dreamlite2", "asset_ids": [aid]})
+    assert r.status_code == 201, r.text
+    cx = dbmod.connect()
+    try:
+        row = cx.execute("SELECT params FROM jobs WHERE id=?", (r.json()["id"],)).fetchone()
+    finally:
+        cx.close()
+    assert json.loads(row["params"])["image_preset"] == "dreamlite2_edit"
+
+    aid2 = _seed_asset(client)
+    r = client.post("/api/v1/jobs", json={"taskType": "image", "prompt": "edit", "model": "dreamlite2", "asset_ids": [aid, aid2]})
+    assert r.status_code == 422
+
 def test_upload_limits_and_sniffing(client):
     from io import BytesIO
     from PIL import Image

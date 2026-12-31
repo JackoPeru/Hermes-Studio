@@ -882,6 +882,13 @@ async def capabilities(_: None = Depends(require_auth)):
                            enabled=True, max_width=2560, max_height=2560,
                            notes="Preset manager edit_image (Qwen edit, input staged). Fino a 10 immagini di riferimento: più riferimenti = più VRAM e tempo.",
                            supports_reference=True, max_refs=10),
+            CapabilityTask(task="text-to-image", engine="comfyui", model="dreamlite2",
+                           enabled=True, max_width=2048, max_height=2048,
+                           notes="DreamLite2 Base: generazione locale con preset dreamlite2_t2i."),
+            CapabilityTask(task="image-to-image", engine="comfyui", model="dreamlite2",
+                           enabled=True, max_width=2048, max_height=2048,
+                           notes="DreamLite2 Edit: un riferimento immagine con preset dreamlite2_edit.",
+                           supports_reference=True, max_refs=1),
         ],
         video=[
             CapabilityTask(task="text-to-video", engine="comfyui", model="minimax-h3-turbo-4step",
@@ -1079,16 +1086,24 @@ async def create_job(body: JobCreate, _: None = Depends(require_auth)):
                   "duration": body.duration}
         task_type = "video"
     else:
-        model = body.model or "qwen-image-2.1-UC-Q4_K_M"
+        selected_model = (body.model or "").strip().lower()
+        edit_mode = bool(body.asset_ids)
+        if selected_model == "dreamlite2":
+            if edit_mode and len(body.asset_ids) != 1:
+                raise HTTPException(422, "DreamLite2 edit richiede esattamente 1 immagine di partenza")
+            model = "dreamlite2"
+            image_preset = "dreamlite2_edit" if edit_mode else "dreamlite2_t2i"
+        else:
+            model = body.model or "qwen-image-2.1-UC-Q4_K_M"
+            image_preset = "edit_image" if edit_mode else "create_image"
         prompt = apply_style(body.prompt.strip(), body.style_preset)
         w, h = _norm_wh(body.width, body.height)
         steps = body.steps or 20
         seed = body.seed if body.seed is not None else random.randint(0, 2**31 - 1)
-        edit_mode = bool(body.asset_ids)
         params = {"width": w, "height": h, "steps": steps, "seed": seed,
                   "negative_prompt": body.negative_prompt, "style_preset": body.style_preset,
                   "asset_ids": body.asset_ids,
-                  "image_preset": "edit_image" if edit_mode else "create_image"}
+                  "image_preset": image_preset}
         task_type = "image"
     cx = db.connect()
     try:
