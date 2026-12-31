@@ -5,7 +5,7 @@
   "apkUrl": "https://github.com/JackoPeru/Hermes-Studio/releases/download/studio-42/HermesStudio-42.apk",
   "assetSize": 22617728,
   "sha256": "a58530274a72a90327646310ac71ba38541ff9ded2d89f220c065d00713a2314",
-  "signature": "",
+  "signature": "MEUCIGsRKtDN5+j6ko3tLoCNGuFXmPxgOOKJb+KJrdETywL/AiEAl06xg0wzIsBRjIb71b8UJpLEXyQob5ErAudcBUGPft0=",
   "publishedAt": "2026-12-31T20:03:43Z",
   "notes": ["feat(studio): add DreamLite2 image model"]
 }
